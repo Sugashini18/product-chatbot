@@ -139,10 +139,10 @@ JSON Response:
         if embedding:
             final_query += " ORDER BY distance"
         
-        final_query += " LIMIT 10;"
+        final_query += " LIMIT 50;"
         
         print("Final SQL Query:", final_query)
-        print("Query Params:", query_params_list)
+        # print("Query Params:", query_params_list)
 
         # Step 4: Execute the dynamic SQL query
         conn_request = psycopg2.connect(
