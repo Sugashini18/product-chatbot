@@ -19,7 +19,7 @@ conn = psycopg2.connect(
 )
 cursor = conn.cursor()
 
-# ✅ Step 1: Drop and recreate products table with embedding
+# 1 -> Drop and recreate products table with embedding
 # cursor.execute("DROP TABLE IF EXISTS products;")
 # cursor.execute("""
 #     CREATE TABLE products (
@@ -33,13 +33,13 @@ cursor = conn.cursor()
 #     );
 # """)
 # conn.commit()
-print("✅ Table created")
+print("Table created")
 
-# ✅ Step 2: Load product data
+# 2 -> Load product data
 with open("products.json", "r", encoding="utf-8") as f:
     products = json.load(f)[500:700]  # You can change to 500 if needed
 
-# ✅ Step 3: Insert with embeddings using combined fields
+# 3 -> Insert with embeddings using combined fields
 batch_size = 50
 retry_limit = 3
 
@@ -64,21 +64,21 @@ for i, product in enumerate(products):
                 "INSERT INTO products (name, description, category, brand, price, embedding) VALUES (%s, %s, %s, %s, %s, %s)",
                 (name, description, category, brand, price, embedding)
             )
-            print(f"✅ Inserted: {name} ({i+1}/{len(products)})")
+            print(f"Inserted: {name} ({i+1}/{len(products)})")
             break
 
         except Exception as e:
-            print(f"❌ Error at {name} ({i+1}): {e}")
+            print(f"Error at {name} ({i+1}): {e}")
             time.sleep(2)
             if attempt == retry_limit - 1:
-                print(f"⚠️ Skipping {name} after {retry_limit} failed attempts.")
+                print(f"Skipping {name} after {retry_limit} failed attempts.")
 
     if (i + 1) % batch_size == 0:
         conn.commit()
-        print(f"🗂️ Committed batch up to {i+1}")
+        print(f"Committed batch up to {i+1}")
 
 conn.commit()
 cursor.close()
 conn.close()
-print("🎉 All products processed.")
+print("All products processed.")
 
