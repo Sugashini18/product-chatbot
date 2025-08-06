@@ -20,10 +20,13 @@ export default function ChatBot() {
     ]);
     const [input, setInput] = useState('');
     const [isLoading, setIsLoading] = useState(false);
-    const [lastResults, setLastResults] = useState([]); // New state for last search results
+    const [lastResults, setLastResults] = useState([]);
+    const [cart, setCart] = useState([]); 
+    const [lastReferencedProduct, setLastReferencedProduct] = useState(null); 
+    const [isCartOpen, setIsCartOpen] = useState(false);
     const chatBodyRef = useRef(null);
 
-  const casualKeywords = [
+    const casualKeywords = [
     { keywords: ['hi', 'Hi'], response: "Hi there! How can I help you find a product today?" },
     { keywords: ['hello', 'Hello'], response: "Hello! What can I assist you with?" },
     { keywords: ['what is your name'], response: "I am a product chatbot." },
@@ -35,12 +38,90 @@ export default function ChatBot() {
     { keywords: ['bye', 'goodbye', 'Good bye', 'Bye', 'Good Bye'], response: "Goodbye! Feel free to come back anytime." },
   ];
 
+    const totalQuantity = cart.reduce((sum, item) => sum + item.quantity, 0);
+    const totalAmount = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+
+    const fetchCart = async () => {
+        try {
+            const response = await fetch("http://localhost:8000/cart");
+            const data = await response.json();
+            setCart(data.cart_items);
+        } catch (error) {
+            console.error("Error fetching cart:", error);
+        }
+    };
+
+    const handleClearCart = async () => {
+        try {
+            setIsLoading(true);
+            await fetch("http://localhost:8000/clear_cart", { method: "POST" });
+            setCart([]);
+            setMessages((prevMessages) => [
+                ...prevMessages,
+                { sender: 'bot', text: 'Your shopping cart has been cleared.' }
+            ]);
+            setLastReferencedProduct(null);
+        } catch (error) {
+            console.error("Error clearing cart:", error);
+            setMessages((prevMessages) => [
+                ...prevMessages,
+                { sender: 'bot', text: 'Failed to clear cart. Please try again.' }
+            ]);
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const handleRemoveOneItem = async (productId, productName) => {
+        const query = `remove one ${productName} from my cart`;
+        
+        setMessages((prevMessages) => [...prevMessages, { sender: 'user', text: query }]);
+        setInput(''); 
+        setIsLoading(true);
+
+        try {
+            const response = await fetch("http://localhost:8000/ask", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ 
+                    query: query,
+                    last_results: lastResults,
+                    last_referenced_product: lastReferencedProduct 
+                }),
+            });
+            const data = await response.json();
+            let botMessage;
+
+            if (data.intent === 'remove_from_cart') {
+                botMessage = {
+                    sender: 'bot',
+                    text: data.response_text,
+                };
+                fetchCart();
+            } else {
+                botMessage = {
+                    sender: 'bot',
+                    text: `Failed to remove ${productName} from cart. Please try again or type your request.`,
+                };
+            }
+            setMessages((prevMessages) => [...prevMessages, botMessage]);
+        } catch (error) {
+            console.error('Error removing item:', error);
+            setMessages((prevMessages) => [
+                ...prevMessages,
+                { sender: 'bot', text: 'Oops! Something went wrong while removing the item.' },
+            ]);
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
     const handleSend = async () => {
         if (input.trim() === '') return;
 
         const userMessage = { sender: 'user', text: input };
         setMessages((prevMessages) => [...prevMessages, userMessage]);
-        setInput('');
+        setInput(''); 
         setIsLoading(true);
 
         const normalizedInput = input.trim().toLowerCase();
@@ -59,11 +140,12 @@ export default function ChatBot() {
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ 
                         query: input,
-                        last_results: lastResults
+                        last_results: lastResults,
+                        last_referenced_product: lastReferencedProduct 
                     }),
                 });
 
-                const data = await response.json();
+                const data = await response.json(); 
                 let botMessage;
 
                 if (data.intent === 'search') {
@@ -71,15 +153,21 @@ export default function ChatBot() {
                         botMessage = {
                             sender: 'bot',
                             text: `Here are some products that match your request:`,
-                            results: data.results,
+                            results: data.results, 
                         };
-                        setLastResults(data.results);
+                        setLastResults(data.results); 
+                        if (data.results.length === 1) {
+                            setLastReferencedProduct(data.results[0]);
+                        } else {
+                            setLastReferencedProduct(null); 
+                        }
                     } else {
                         botMessage = {
                             sender: 'bot',
                             text: `Sorry, I couldn’t find any products for "${input}".`,
                         };
-                        setLastResults([]);
+                        setLastResults([]); 
+                        setLastReferencedProduct(null); 
                     }
                 } else if (data.intent === 'detail') {
                     if (data.product_details) {
@@ -87,20 +175,51 @@ export default function ChatBot() {
                             sender: 'bot',
                             text: `Here are more details about ${data.product_details.name}:\n\n${data.product_details.description}`,
                         };
+                        setLastReferencedProduct(data.product_details); 
                     } else {
                         botMessage = {
                             sender: 'bot',
                             text: `I couldn't find the details for that product.`,
                         };
+                        setLastReferencedProduct(null); 
                     }
+                } else if (data.intent === 'compare') {
+                    botMessage = {
+                        sender: 'bot',
+                        text: data.comparison_text,
+                    };
+                    setLastReferencedProduct(null); 
+                } else if (data.intent === 'add_to_cart') {
+                    botMessage = {
+                        sender: 'bot',
+                        text: data.response_text,
+                    };
+                    fetchCart(); 
+                    if (data.product_added) { 
+                        setLastReferencedProduct(data.product_added);
+                    } else {
+                        setLastReferencedProduct(null);
+                    }
+                } else if (data.intent === 'remove_from_cart') { 
+                    botMessage = {
+                        sender: 'bot',
+                        text: data.response_text,
+                    };
+                    fetchCart(); 
+                } else if (data.intent === 'customer_service') {
+                    botMessage = {
+                        sender: 'bot',
+                        text: data.response_text,
+                    };
+                    setLastReferencedProduct(null); 
                 } else {
                     botMessage = {
                         sender: 'bot',
                         text: `Sorry, I couldn’t find an answer for "${input}".`,
                     };
+                    setLastReferencedProduct(null); 
                 }
-
-                setMessages((prevMessages) => [...prevMessages, botMessage]);
+                setMessages((prevMessages) => [...prevMessages, botMessage]); 
             } catch (error) {
                 console.error('Error fetching response:', error);
                 setMessages((prevMessages) => [
@@ -111,7 +230,7 @@ export default function ChatBot() {
                     },
                 ]);
             } finally {
-                setIsLoading(false);
+                setIsLoading(false); 
             }
         }
     };
@@ -128,9 +247,62 @@ export default function ChatBot() {
         }
     }, [messages]);
 
+    useEffect(() => {
+        fetchCart();
+    }, []);
+
     return (
         <div className="chat-container">
             <div className="chat-header">🛍️ Product Chatbot</div>
+
+            {/* Floating Cart Icon Button */}
+            <button className="floating-cart-button" onClick={() => setIsCartOpen(!isCartOpen)}>
+                <img src="/cart.png" alt="Cart" className="cart-icon-image" />
+                {totalQuantity > 0 && <span className="cart-item-count">{totalQuantity}</span>}
+            </button>
+
+            {/* Cart Pop-up */}
+            <div className={`cart-popup ${isCartOpen ? 'open' : ''}`}>
+                <div className="cart-popup-header">
+                    <h3>🛒 Your Cart</h3>
+                    <button className="close-cart-button" onClick={() => setIsCartOpen(false)}>✖</button>
+                </div>
+                <div className="cart-popup-body">
+                    {cart.length === 0 ? (
+                        <p>Your cart is empty.</p>
+                    ) : (
+                        <>
+                            <ul>
+                                {cart.map((item) => (
+                                    <li key={item.id}>
+                                        <span className="cart-item-name">{item.name}</span>
+                                        <span className="cart-item-quantity">x{item.quantity}</span>
+                                        <span className="cart-item-price">${(item.price * item.quantity).toFixed(2)}</span>
+                                        <button 
+                                            onClick={() => handleRemoveOneItem(item.id, item.name)} 
+                                            disabled={isLoading}
+                                            className="remove-item-button"
+                                        >
+                                            Remove 1
+                                        </button>
+                                    </li>
+                                ))}
+                            </ul>
+                        </>
+                    )}
+                </div>
+                <div className="cart-popup-footer">
+                    <div className="cart-summary">
+                        <strong>Total: ${totalAmount.toFixed(2)}</strong>
+                    </div>
+                    {cart.length > 0 && (
+                        <button onClick={handleClearCart} disabled={isLoading} className="clear-cart-button">
+                            Clear All
+                        </button>
+                    )}
+                </div>
+            </div>
+
             <div className="chat-body" ref={chatBodyRef}>
                 {messages.map((msg, idx) => (
                     <div key={idx} className={`chat-message ${msg.sender}`}>

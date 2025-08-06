@@ -1,8 +1,8 @@
 body, html, #root, #root > div, .App {
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  height: 100%;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
 }
 
 .chat-container {
@@ -162,4 +162,205 @@ body, html, #root, #root > div, .App {
     gap: 16px;
     padding: 16px;
     border-radius: 12px;
+}
+
+.floating-cart-button {
+    position: absolute !important;
+    bottom: 80px;
+    right: 30px;
+    background-color: #e20680;
+    color: white;
+    border: none;
+    border-radius: 50%;
+    width: 60px;
+    font-size: 1.8rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+    z-index: 1000;
+    transition: background-color 0.3s ease, transform 0.3s ease;
+}
+
+.floating-cart-button:hover {
+    background-color: #e20680;
+    transform: scale(1.05);
+}
+
+.cart-icon-image {
+    width: 30px;
+    height: 30px;
+    filter: brightness(0) invert(1);
+}
+
+.cart-item-count {
+    position: absolute;
+    top: 0px;
+    right: 0px;
+    background-color: #0c9c3c;
+    color: white;
+    border-radius: 50%;
+    padding: 4px 7px;
+    font-size: 0.7rem;
+    font-weight: bold;
+    line-height: 1;
+}
+
+.cart-popup {
+    position: fixed;
+    top: 0;
+    right: 0;
+    width: 350px;
+    height: 100%;
+    background-color: #ffffff;
+    box-shadow: -4px 0 20px rgba(0, 0, 0, 0.15);
+    z-index: 1001;
+    transform: translateX(100%);
+    transition: transform 0.4s ease-out;
+    display: flex;
+    flex-direction: column;
+}
+
+.cart-popup.open {
+    transform: translateX(0);
+}
+
+.cart-popup-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 15px 20px;
+    background-color: #e20680;
+    color: white;
+    font-size: 1.1rem;
+    font-weight: bold;
+    border-bottom: 1px solid #e2e8f0;
+}
+
+.cart-popup-header h3 {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.close-cart-button {
+    background: none;
+    border: none;
+    color: white;
+    font-size: 1.5rem;
+    cursor: pointer;
+    padding: 0;
+    line-height: 1;
+}
+
+.close-cart-button:hover {
+    color: #f0f0f0;
+}
+
+.cart-popup-body {
+    flex-grow: 1;
+    padding: 20px;
+    overflow-y: auto;
+}
+
+.cart-popup-body ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+.cart-popup-body li {
+    display: grid;
+    grid-template-columns: 2fr 0.5fr 1fr auto;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0;
+    border-bottom: 1px dashed #eee;
+    font-size: 0.95rem;
+    color: #555;
+}
+
+.cart-popup-body li:last-child {
+    border-bottom: none;
+}
+
+.cart-item-name {
+    font-weight: bold;
+    color: #333;
+}
+
+.cart-item-quantity {
+    text-align: center;
+}
+
+.cart-item-price {
+    text-align: right;
+    font-weight: bold;
+    color: #e20680;
+}
+
+.cart-popup-footer {
+    padding: 15px 20px;
+    border-top: 1px solid #e0e0e0;
+    background-color: #f9f9f9;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.cart-summary {
+    text-align: right;
+    font-size: 1.2em;
+    color: #333;
+    font-weight: bold;
+}
+
+.clear-cart-button {
+    background-color: #007bff;
+    color: white;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 15px;
+    cursor: pointer;
+    transition: background-color 0.2s ease;
+    width: 100%;
+    font-size: 1rem;
+    font-weight: bold;
+}
+
+.clear-cart-button:hover {
+    background-color: #0056b3;
+}
+
+@media (max-width: 768px) {
+    .chat-container {
+        border-radius: 0;
+        max-width: 100%;
+    }
+    .chat-header {
+        border-radius: 0;
+    }
+    .chat-footer {
+        border-radius: 0;
+    }
+    .cart-popup {
+        width: 100%;
+    }
+    .floating-cart-button {
+        bottom: 15px;
+        right: 15px;
+        width: 50px;
+        height: 50px;
+        font-size: 1.5rem;
+    }
+    .cart-icon-image {
+        width: 25px;
+        height: 25px;
+    }
+    .cart-item-count {
+        font-size: 0.6rem;
+        padding: 1px 6px;
+    }
 }
