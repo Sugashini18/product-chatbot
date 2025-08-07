@@ -3,17 +3,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dotenv import load_dotenv
 import openai, os, psycopg2
-from typing import List, Dict, Any, Optional # Import Optional for type hinting
-import json 
+from typing import List, Dict, Any, Optional
+import json
 
 # Load environment variables from .env file
 load_dotenv()
 openai.api_key = os.getenv("OPENAI_API_KEY")
 
 # --- GLOBAL IN-MEMORY SHOPPING CART ---
-# IMPORTANT: This cart is in-memory and will reset when the server restarts.
-# For a production application, you would typically use a persistent database
-# (e.g., Firestore, or a dedicated 'cart' table in PostgreSQL) to store
 shopping_cart: List[Dict[str, Any]] = []
 
 try:
@@ -41,25 +38,11 @@ app.add_middleware(
 )
 
 class Question(BaseModel):
-    """
-    Represents a user's question to the chatbot.
-    `query`: The natural language question from the user.
-    `last_results`: A list of products from the chatbot's previous search response,
-                    used for conversational context (e.g., "add the first one").
-    `last_referenced_product`: The product object that was last explicitly referenced
-                               or interacted with by the user. This is crucial for
-                               resolving vague references like "same product".
-    """
     query: str
     last_results: List[Dict[str, Any]] = []
-    last_referenced_product: Optional[Dict[str, Any]] = None 
+    last_referenced_product: Optional[Dict[str, Any]] = None
 
 class Product(BaseModel):
-    """
-    Represents a product structure, used for type hinting and clarity.
-    (This model is primarily for internal understanding and not directly used
-    as a request body for /ask, but rather for structuring product data).
-    """
     id: int
     name: str
     description: str
@@ -67,17 +50,42 @@ class Product(BaseModel):
     brand: str
     price: float
 
+def _find_product_in_context(params: Dict[str, Any], last_results: List[Dict[str, Any]], last_referenced_product: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """
+    Helper function to find a product based on a hierarchy of contexts.
+    1. Direct index from the current query.
+    2. Direct name from the current query.
+    3. The last explicitly referenced product.
+    4. The first product if a vague reference is used and there's only one in the last results.
+    """
+    product_name = params.get('product_name')
+    index = params.get('index')
+    
+    # Priority 1: Use explicit index from current query
+    if index is not None and len(last_results) > index:
+        return last_results[index]
+
+    # Priority 2: Use explicit product name from current query
+    if product_name:
+        for p in last_results:
+            if product_name.lower() in p['name'].lower():
+                return p
+    
+    # Priority 3: Use last_referenced_product if it exists and a vague reference is used
+    normalized_query = params.get('query', '').lower()
+    vague_references = ["same product", "it", "this", "that"]
+    if any(ref_phrase in normalized_query for ref_phrase in vague_references) and last_referenced_product is not None:
+        return last_referenced_product
+
+    # Fallback (Priority 4): If no other reference, and only one item in last_results, use that one.
+    if len(last_results) == 1 and any(ref_phrase in normalized_query for ref_phrase in vague_references):
+        return last_results[0]
+        
+    return None
+
 @app.post("/ask")
 def ask_product_question(data: Question):
-    """
-    Main endpoint for the chatbot. It takes a user's query and previous context,
-    uses GPT to determine intent and extract parameters, then performs actions
-    like searching, showing details, comparing, adding/removing from cart, or
-    answering customer service questions.
-    """
     try:
-        # The prompt guides GPT to identify the user's intent and extract relevant data.
-        # It explicitly tells GPT to prioritize 'last_referenced_product' for vague references.
         prompt = f"""
 You are an e-commerce chatbot assistant. The user will ask a question. Your primary task is to identify the user's intent and extract any relevant parameters.
 
@@ -138,7 +146,82 @@ JSON Response:
         # 2 -> Handle different intents
         intent = parsed_data.get('intent')
 
-        if intent == 'detail':
+        # Refactored for clarity and reusability
+        if intent == 'add_to_cart':
+            params = parsed_data['parameters']
+            quantity = params.get('quantity', 1)
+            
+            product_to_add = _find_product_in_context(params, data.last_results, data.last_referenced_product)
+
+            if product_to_add:
+                found_in_cart = False
+                for item in shopping_cart:
+                    if item['id'] == product_to_add['id']:
+                        item['quantity'] = item.get('quantity', 1) + quantity
+                        found_in_cart = True
+                        break
+                
+                if not found_in_cart:
+                    product_to_add_copy = product_to_add.copy()
+                    product_to_add_copy['quantity'] = quantity
+                    shopping_cart.append(product_to_add_copy)
+                
+                return {
+                    "query": data.query,
+                    "intent": "add_to_cart",
+                    "response_text": f"Added {quantity} x {product_to_add['name']} to your cart.",
+                    "product_added": product_to_add
+                }
+            else:
+                return {
+                    "query": data.query,
+                    "intent": "add_to_cart",
+                    "response_text": "I couldn't find that product to add to your cart. Please specify a product from the last search results."
+                }
+        
+        elif intent == 'remove_from_cart':
+            params = parsed_data['parameters']
+            quantity_to_remove = params.get('quantity')
+            
+            product_to_remove = _find_product_in_context(params, data.last_results, data.last_referenced_product)
+
+            if product_to_remove:
+                item_found_in_cart = False
+                for i, item in enumerate(shopping_cart):
+                    if item['id'] == product_to_remove['id']:
+                        item_found_in_cart = True
+                        if quantity_to_remove is None or quantity_to_remove >= item.get('quantity', 1):
+                            del shopping_cart[i]
+                            return {
+                                "query": data.query,
+                                "intent": "remove_from_cart",
+                                "response_text": f"Removed all {product_to_remove['name']} from your cart."
+                            }
+                        else:
+                            item['quantity'] -= quantity_to_remove
+                            return {
+                                "query": data.query,
+                                "intent": "remove_from_cart",
+                                "response_text": f"Removed {quantity_to_remove} x {product_to_remove['name']} from your cart. Remaining: {item['quantity']}."
+                            }
+                
+                if not item_found_in_cart:
+                    return {
+                        "query": data.query,
+                        "intent": "remove_from_cart",
+                        "response_text": f"{product_to_remove['name']} is not in your cart."
+                    }
+            else:
+                return {
+                    "query": data.query,
+                    "intent": "remove_from_cart",
+                    "response_text": "I couldn't identify which product to remove. Please specify a product from the last search results or by name."
+                }
+
+        # ... (rest of the intents remain the same) ...
+        # (detail, compare, customer_service, search)
+
+        elif intent == 'detail':
             # Logic for 'detail' intent: retrieve and return product description
             product_name = parsed_data['parameters'].get('product_name')
             index = parsed_data['parameters'].get('index')
@@ -222,132 +305,6 @@ JSON Response:
                 "comparison_text": "I need at least two products to compare. Please specify which ones you'd like to compare from the list above."
             }
 
-        elif intent == 'add_to_cart':
-            # Logic for 'add_to_cart' intent: add product to the in-memory cart
-            product_name = parsed_data['parameters'].get('product_name')
-            index = parsed_data['parameters'].get('index')
-            quantity = parsed_data['parameters'].get('quantity', 1) # Default quantity to 1
-
-            product_to_add = None
-            
-            # Priority 1: Use explicit index from current query (parsed by LLM)
-            if index is not None and len(data.last_results) > index:
-                product_to_add = data.last_results[index]
-            # Priority 2: Use explicit product name from current query (parsed by LLM)
-            elif product_name:
-                for p in data.last_results:
-                    if product_name.lower() in p['name'].lower():
-                        product_to_add = p
-                        break
-            
-            # Priority 3: Use last_referenced_product if LLM didn't find explicit reference
-            if product_to_add is None and data.last_referenced_product is not None:
-                # We don't need to check for vague phrases here, as last_referenced_product
-                # already represents the confirmed context from a previous turn.
-                product_to_add = data.last_referenced_product
-            
-            # Fallback (Priority 4): If still not found and only one item in last_results, use that
-            # This handles cases where a single product was searched for, and then a vague reference is used
-            # without a prior explicit reference being stored in last_referenced_product.
-            if product_to_add is None and len(data.last_results) == 1:
-                normalized_query = data.query.lower()
-                if any(ref_phrase in normalized_query for ref_phrase in ["same product", "it", "this", "that"]):
-                    product_to_add = data.last_results[0]
-
-
-            if product_to_add:
-                found_in_cart = False
-                # Check if product is already in cart to update quantity or add new
-                for item in shopping_cart:
-                    if item['id'] == product_to_add['id']:
-                        item['quantity'] = item.get('quantity', 1) + quantity
-                        found_in_cart = True
-                        break
-                
-                if not found_in_cart:
-                    # Add product to cart with quantity
-                    product_to_add_copy = product_to_add.copy()
-                    product_to_add_copy['quantity'] = quantity
-                    shopping_cart.append(product_to_add_copy)
-                
-                return {
-                    "query": data.query,
-                    "intent": "add_to_cart",
-                    "response_text": f"Added {quantity} x {product_to_add['name']} to your cart.",
-                    "product_added": product_to_add 
-                }
-            else:
-                return {
-                    "query": data.query,
-                    "intent": "add_to_cart",
-                    "response_text": "I couldn't find that product to add to your cart. Please specify a product from the last search results."
-                }
-
-        elif intent == 'remove_from_cart':
-            product_name = parsed_data['parameters'].get('product_name')
-            index = parsed_data['parameters'].get('index')
-            quantity_to_remove = parsed_data['parameters'].get('quantity') 
-
-            product_id_to_remove = None
-            product_name_for_response = None
-
-            # Priority 1: Use explicit index from current query (parsed by LLM)
-            if index is not None and len(data.last_results) > index:
-                product_id_to_remove = data.last_results[index]['id']
-                product_name_for_response = data.last_results[index]['name']
-            # Priority 2: Use explicit product name from current query (parsed by LLM)
-            elif product_name:
-                for p in data.last_results:
-                    if product_name.lower() in p['name'].lower():
-                        product_id_to_remove = p['id']
-                        product_name_for_response = p['name']
-                        break
-            
-            # Priority 3: Use last_referenced_product if LLM didn't find explicit reference
-            if product_id_to_remove is None and data.last_referenced_product is not None:
-                product_id_to_remove = data.last_referenced_product['id']
-                product_name_for_response = data.last_referenced_product['name']
-            
-            # Fallback (Priority 4): If still not found and only one item in last_results, use that
-            if product_id_to_remove is None and len(data.last_results) == 1:
-                normalized_query = data.query.lower()
-                if any(ref_phrase in normalized_query for ref_phrase in ["same product", "it", "this", "that"]):
-                    product_id_to_remove = data.last_results[0]['id']
-                    product_name_for_response = data.last_results[0]['name']
-
-            if product_id_to_remove is not None:
-                item_found_in_cart = False
-                for i, item in enumerate(shopping_cart):
-                    if item['id'] == product_id_to_remove:
-                        item_found_in_cart = True
-                        if quantity_to_remove is None or quantity_to_remove >= item.get('quantity', 1):
-                            del shopping_cart[i]
-                            return {
-                                "query": data.query,
-                                "intent": "remove_from_cart",
-                                "response_text": f"Removed all {product_name_for_response} from your cart."
-                            }
-                        else:
-                            item['quantity'] -= quantity_to_remove
-                            return {
-                                "query": data.query,
-                                "intent": "remove_from_cart",
-                                "response_text": f"Removed {quantity_to_remove} x {product_name_for_response} from your cart. Remaining: {item['quantity']}."
-                            }
-                
-                if not item_found_in_cart:
-                    return {
-                        "query": data.query,
-                        "intent": "remove_from_cart",
-                        "response_text": f"{product_name_for_response} is not in your cart."
-                    }
-            else:
-                return {
-                    "query": data.query,
-                    "intent": "remove_from_cart",
-                    "response_text": "I couldn't identify which product to remove. Please specify a product from the last search results or by name."
-                }
-
         elif intent == 'customer_service':
             question = parsed_data['parameters'].get('question', '').lower()
             
@@ -363,7 +320,7 @@ JSON Response:
                 "intent": "customer_service",
                 "response_text": response_text
             }
-
+        
         else: # Default intent is 'search' or fall-through for unhandled intents
             parsed_params = parsed_data.get('parameters', {})
             search_term = parsed_params.get('search_term')
