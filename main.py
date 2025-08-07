@@ -10,23 +10,6 @@ import json
 load_dotenv()
 openai.api_key = os.getenv("OPENAI_API_KEY")
 
-# --- GLOBAL IN-MEMORY SHOPPING CART ---
-shopping_cart: List[Dict[str, Any]] = []
-
-try:
-    conn = psycopg2.connect(
-        host=os.getenv("DB_HOST"),
-        database=os.getenv("DB_NAME"),
-        user=os.getenv("DB_USER"),
-        password=os.getenv("DB_PASSWORD"),
-        port=int(os.getenv("DB_PORT"))
-    )
-    cursor = conn.cursor()
-    print("Database connection successful.")
-except psycopg2.Error as e:
-    print(f"Error connecting to the database: {e}")
-    exit()
-
 # FastAPI setup (unchanged)
 app = FastAPI()
 app.add_middleware(
@@ -49,6 +32,16 @@ class Product(BaseModel):
     category: str
     brand: str
     price: float
+
+# Helper function to create a new database connection
+def get_db_connection():
+    return psycopg2.connect(
+        host=os.getenv("DB_HOST"),
+        database=os.getenv("DB_NAME"),
+        user=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASSWORD"),
+        port=int(os.getenv("DB_PORT"))
+    )
 
 def _find_product_in_context(params: Dict[str, Any], last_results: List[Dict[str, Any]], last_referenced_product: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """
@@ -83,9 +76,12 @@ def _find_product_in_context(params: Dict[str, Any], last_results: List[Dict[str
         
     return None
 
+# ... (all imports and helper functions before this point remain the same) ...
+
 @app.post("/ask")
 def ask_product_question(data: Question):
     try:
+        # ... (unchanged GPT prompt and parsing logic) ...
         prompt = f"""
 You are an e-commerce chatbot assistant. The user will ask a question. Your primary task is to identify the user's intent and extract any relevant parameters.
 
@@ -104,28 +100,28 @@ Last Referenced Product: {json.dumps(data.last_referenced_product)} (This is the
 Provide your response as a JSON object with the following structure:
 - 'intent': Either 'search', 'detail', 'compare', 'add_to_cart', 'remove_from_cart', or 'customer_service'.
 - 'parameters': An object containing the extracted details.
-  - If intent is 'search':
-    - 'search_term': A concise phrase for a vector search, containing only the core product or item. For example, for "show me running shoes from Nike under 100", the search_term should be "running shoes". Use a blank string if the query is nonsensical or only contains filters (e.g., "show me products under 100").
-    - 'product_name': The specific name of a product mentioned. Use null if not specified.
-    - 'brand':The brand name mentioned (e.g., "Adidas", "Nike"). Use null if not specified.
-    - 'category': The product category (e.g., "Sports", "Electronics"). Use the correct category name regardless of singular or plural form in the user query. For "toy", use "Toys". Use null if not specified.
-    - 'min_price': The minimum price as an integer or float. Use null if not specified.
-    - 'max_price': The maximum price as an integer or float. Use null if not specified.
-  - If intent is 'detail':
-    - 'product_name': The specific product name the user is asking about.
-    - 'index': The index (starting from 0) if the user refers to the product by its position (e.g., "first product"). Use null if not specified.
-  - If intent is 'compare':
-    - 'products': An array of objects, where each object has a 'name' (string) or 'index' (int) to identify a product. The name or index must come from the user's query or the last search results. Use an empty array if no products are identifiable.
-  - If intent is 'add_to_cart':
-    - 'product_name': The specific product name the user wants to add. If the user refers to "the same product", "it", "this", or "that", and 'last_referenced_product' is not null, YOU MUST SET THIS TO THE 'name' OF 'last_referenced_product'. Otherwise, set to null.
-    - 'index': The index (starting from 0) if the user refers to the product by its position. If the user refers to "the same product", "it", "this", or "that", and 'last_referenced_product' is not null, YOU MUST SET THIS TO THE 'index' (position in 'last_results') OF 'last_referenced_product'. Otherwise, set to null.
-    - 'quantity': The quantity to add (default to 1 if not specified).
-  - If intent is 'remove_from_cart':
-    - 'product_name': The specific product name the user wants to remove. If the user refers to "the same product", "it", "this", or "that", and 'last_referenced_product' is not null, YOU MUST SET THIS TO THE 'name' OF 'last_referenced_product'. Otherwise, set to null.
-    - 'index': The index (starting from 0) if the user refers to the product by its position. If the user refers to "the same product", "it", "this", or "that", and 'last_referenced_product' is not null, YOU MUST SET THIS TO THE 'index' (position in 'last_results') OF 'last_referenced_product'. Otherwise, set to null.
-    - 'quantity': The quantity to remove (default to all if not specified, meaning remove the entire item from the cart).
-  - If intent is 'customer_service':
-    - 'question': The user's original query.
+ - If intent is 'search':
+   - 'search_term': A concise phrase for a vector search, containing only the core product or item. For example, for "show me running shoes from Nike under 100", the search_term should be "running shoes". Use a blank string if the query is nonsensical or only contains filters (e.g., "show me products under 100").
+   - 'product_name': The specific name of a product mentioned. Use null if not specified.
+   - 'brand':The brand name mentioned (e.g., "Adidas", "Nike"). Use null if not specified.
+   - 'category': The product category (e.g., "Sports", "Electronics"). Use the correct category name regardless of singular or plural form in the user query. For "toy", use "Toys". Use null if not specified.
+   - 'min_price': The minimum price as an integer or float. Use null if not specified.
+   - 'max_price': The maximum price as an integer or float. Use null if not specified.
+ - If intent is 'detail':
+   - 'product_name': The specific product name the user is asking about.
+   - 'index': The index (starting from 0) if the user refers to the product by its position (e.g., "first product"). Use null if not specified.
+ - If intent is 'compare':
+   - 'products': An array of objects, where each object has a 'name' (string) or 'index' (int) to identify a product. The name or index must come from the user's query or the last search results. Use an empty array if no products are identifiable.
+ - If intent is 'add_to_cart':
+   - 'product_name': The specific product name the user wants to add. If the user refers to "the same product", "it", "this", or "that", and 'last_referenced_product' is not null, YOU MUST SET THIS TO THE 'name' OF 'last_referenced_product'. Otherwise, set to null.
+   - 'index': The index (starting from 0) if the user refers to the product by its position. If the user refers to "the same product", "it", "this", or "that", and 'last_referenced_product' is not null, YOU MUST SET THIS TO THE 'index' (position in 'last_results') OF 'last_referenced_product'. Otherwise, set to null.
+   - 'quantity': The quantity to add (default to 1 if not specified).
+ - If intent is 'remove_from_cart':
+   - 'product_name': The specific product name the user wants to remove. If the user refers to "the same product", "it", "this", or "that", and 'last_referenced_product' is not null, YOU MUST SET THIS TO THE 'name' OF 'last_referenced_product'. Otherwise, set to null.
+   - 'index': The index (starting from 0) if the user refers to the product by its position. If the user refers to "the same product", "it", "this", or "that", and 'last_referenced_product' is not null, YOU MUST SET THIS TO THE 'index' (position in 'last_results') OF 'last_referenced_product'. Otherwise, set to null.
+   - 'quantity': The quantity to remove (default to all if not specified, meaning remove the entire item from the cart).
+ - If intent is 'customer_service':
+   - 'question': The user's original query.
 
 JSON Response:
 """
@@ -146,7 +142,6 @@ JSON Response:
         # 2 -> Handle different intents
         intent = parsed_data.get('intent')
 
-        # Refactored for clarity and reusability
         if intent == 'add_to_cart':
             params = parsed_data['parameters']
             quantity = params.get('quantity', 1)
@@ -154,24 +149,35 @@ JSON Response:
             product_to_add = _find_product_in_context(params, data.last_results, data.last_referenced_product)
 
             if product_to_add:
-                found_in_cart = False
-                for item in shopping_cart:
-                    if item['id'] == product_to_add['id']:
-                        item['quantity'] = item.get('quantity', 1) + quantity
-                        found_in_cart = True
-                        break
+                conn = get_db_connection()
+                cursor = conn.cursor()
                 
-                if not found_in_cart:
-                    product_to_add_copy = product_to_add.copy()
-                    product_to_add_copy['quantity'] = quantity
-                    shopping_cart.append(product_to_add_copy)
-                
-                return {
-                    "query": data.query,
-                    "intent": "add_to_cart",
-                    "response_text": f"Added {quantity} x {product_to_add['name']} to your cart.",
-                    "product_added": product_to_add
-                }
+                try:
+                    cursor.execute("SELECT quantity FROM cart WHERE product_id = %s", (product_to_add['id'],))
+                    row = cursor.fetchone()
+
+                    if row:
+                        new_quantity = row[0] + quantity
+                        cursor.execute("UPDATE cart SET quantity = %s WHERE product_id = %s", (new_quantity, product_to_add['id']))
+                    else:
+                        cursor.execute("INSERT INTO cart (product_id, name, description, category, brand, price, quantity) VALUES (%s, %s, %s, %s, %s, %s, %s)", 
+                                       (product_to_add['id'], product_to_add['name'], product_to_add['description'], 
+                                        product_to_add['category'], product_to_add['brand'], product_to_add['price'], quantity))
+                    
+                    conn.commit()
+                    return {
+                        "query": data.query,
+                        "intent": "add_to_cart",
+                        "response_text": f"Added {quantity} x {product_to_add['name']} to your cart.",
+                        "product_added": product_to_add
+                    }
+                except psycopg2.Error as e:
+                    conn.rollback()
+                    print(f"Database error on add_to_cart: {e}")
+                    return {"error": "Failed to add item to cart due to a database error."}
+                finally:
+                    cursor.close()
+                    conn.close()
             else:
                 return {
                     "query": data.query,
@@ -182,45 +188,83 @@ JSON Response:
         elif intent == 'remove_from_cart':
             params = parsed_data['parameters']
             quantity_to_remove = params.get('quantity')
-            
+    
+            # 1. First, try to find the product using the provided context (last_results, last_referenced_product)
             product_to_remove = _find_product_in_context(params, data.last_results, data.last_referenced_product)
 
+            # 2. If not found in context, try to find the product in the cart itself by name
+            if product_to_remove is None:
+                product_name_from_query = params.get('product_name')
+                if product_name_from_query:
+                    conn = get_db_connection()
+                    cursor = conn.cursor()
+                    try:
+                        # Search for the product directly in the cart table using a case-insensitive LIKE search
+                        cursor.execute(
+                            "SELECT product_id, name, description, category, brand, price FROM cart WHERE LOWER(name) LIKE %s LIMIT 1", 
+                            (f"%{product_name_from_query.lower()}%",)
+                        )
+                        row = cursor.fetchone()
+                        if row:
+                            product_to_remove = {
+                                "id": row[0],
+                                "name": row[1],
+                                "description": row[2],
+                                "category": row[3],
+                                "brand": row[4],
+                                "price": row[5]
+                            }
+                    finally:
+                        cursor.close()
+                        conn.close()
+
             if product_to_remove:
-                item_found_in_cart = False
-                for i, item in enumerate(shopping_cart):
-                    if item['id'] == product_to_remove['id']:
-                        item_found_in_cart = True
-                        if quantity_to_remove is None or quantity_to_remove >= item.get('quantity', 1):
-                            del shopping_cart[i]
-                            return {
-                                "query": data.query,
-                                "intent": "remove_from_cart",
-                                "response_text": f"Removed all {product_to_remove['name']} from your cart."
-                            }
+                # Now that a product has been identified, proceed with the removal logic.
+                conn = get_db_connection()
+                cursor = conn.cursor()
+        
+                try:
+                    cursor.execute("SELECT quantity FROM cart WHERE product_id = %s", (product_to_remove['id'],))
+                    row = cursor.fetchone()
+
+                    if row:
+                        current_quantity = row[0]
+                        if quantity_to_remove is None or quantity_to_remove >= current_quantity:
+                            cursor.execute("DELETE FROM cart WHERE product_id = %s", (product_to_remove['id'],))
+                            response_text = f"Removed all {product_to_remove['name']} from your cart."
                         else:
-                            item['quantity'] -= quantity_to_remove
-                            return {
-                                "query": data.query,
-                                "intent": "remove_from_cart",
-                                "response_text": f"Removed {quantity_to_remove} x {product_to_remove['name']} from your cart. Remaining: {item['quantity']}."
-                            }
+                            new_quantity = current_quantity - quantity_to_remove
+                            cursor.execute("UPDATE cart SET quantity = %s WHERE product_id = %s", (new_quantity, product_to_remove['id']))
+                            response_text = f"Removed {quantity_to_remove} x {product_to_remove['name']} from your cart. Remaining: {new_quantity}."
                 
-                if not item_found_in_cart:
-                    return {
-                        "query": data.query,
-                        "intent": "remove_from_cart",
-                        "response_text": f"{product_to_remove['name']} is not in your cart."
-                    }
+                        conn.commit()
+                        return {
+                            "query": data.query,
+                            "intent": "remove_from_cart",
+                            "response_text": response_text
+                        }
+                    else:
+                        return {
+                            "query": data.query,
+                            "intent": "remove_from_cart",
+                            "response_text": f"{product_to_remove['name']} is not in your cart."
+                        }
+                except psycopg2.Error as e:
+                    conn.rollback()
+                    print(f"Database error on remove_from_cart: {e}")
+                    return {"error": "Failed to remove item from cart due to a database error."}
+                finally:
+                    cursor.close()
+                    conn.close()
             else:
+                # This is the improved, more customer-friendly response.
                 return {
                     "query": data.query,
                     "intent": "remove_from_cart",
-                    "response_text": "I couldn't identify which product to remove. Please specify a product from the last search results or by name."
+                    "response_text": "I'm sorry, I couldn't figure out which product you meant. Could you please tell me the name of the product you want to remove?"
                 }
-
-        # ... (rest of the intents remain the same) ...
-        # (detail, compare, customer_service, search)
-
+        
+        # ... (rest of the intents: detail, compare, customer_service, search) ...
         elif intent == 'detail':
             # Logic for 'detail' intent: retrieve and return product description
             product_name = parsed_data['parameters'].get('product_name')
@@ -236,9 +280,16 @@ JSON Response:
                         break
             
             if product_to_find:
-                # Retrieve the full description from the database
-                cursor.execute("SELECT description FROM products WHERE id = %s", (product_to_find['id'],))
-                description = cursor.fetchone()
+                conn = get_db_connection()
+                cursor = conn.cursor()
+                
+                try:
+                    # Retrieve the full description from the database
+                    cursor.execute("SELECT description FROM products WHERE id = %s", (product_to_find['id'],))
+                    description = cursor.fetchone()
+                finally:
+                    cursor.close()
+                    conn.close()
                 
                 if description:
                     return {
@@ -391,20 +442,15 @@ JSON Response:
             print("Final SQL Query:", final_query)
 
             # 4-> Execute the dynamic SQL query
-            conn_request = psycopg2.connect(
-                host=os.getenv("DB_HOST"),
-                database=os.getenv("DB_NAME"),
-                user=os.getenv("DB_USER"),
-                password=os.getenv("DB_PASSWORD"),
-                port=int(os.getenv("DB_PORT"))
-            )
+            conn_request = get_db_connection()
             cursor_request = conn_request.cursor()
             
-            cursor_request.execute(final_query, tuple(query_params_list))
-            rows = cursor_request.fetchall()
-            
-            cursor_request.close()
-            conn_request.close()
+            try:
+                cursor_request.execute(final_query, tuple(query_params_list))
+                rows = cursor_request.fetchall()
+            finally:
+                cursor_request.close()
+                conn_request.close()
             
             # 5-> Format results without relevance threshold
             results = []
@@ -431,10 +477,35 @@ JSON Response:
 
 @app.get("/cart")
 def get_cart():
-    return {"cart_items": shopping_cart}
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT product_id, name, description, category, brand, price, quantity FROM cart")
+        rows = cursor.fetchall()
+        cart_items = []
+        for row in rows:
+            cart_items.append({
+                "id": row[0],
+                "name": row[1],
+                "description": row[2],
+                "category": row[3],
+                "brand": row[4],
+                "price": row[5],
+                "quantity": row[6]
+            })
+        return {"cart_items": cart_items}
+    finally:
+        cursor.close()
+        conn.close()
 
 @app.post("/clear_cart")
 def clear_cart():
-    global shopping_cart
-    shopping_cart.clear()
-    return {"message": "Shopping cart cleared."}
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("DELETE FROM cart")
+        conn.commit()
+        return {"message": "Shopping cart cleared."}
+    finally:
+        cursor.close()
+        conn.close()
