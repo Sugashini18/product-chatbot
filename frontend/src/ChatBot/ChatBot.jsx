@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './Chatbot.css';
 
-const ProductCard = ({ product }) => {
+const ProductCard = ({ product, onAddToCart }) => {
     return (
         <div className="product-card">
             <div className="product-info">
@@ -10,6 +10,10 @@ const ProductCard = ({ product }) => {
                 <span className="product-brand">Brand: {product.brand}</span>
                 <span className="product-price">Price: ${product.price.toFixed(2)}</span>
             </div>
+            <button  className="add-to-cart-button" 
+                onClick={() => onAddToCart(product)}>
+                Add to Cart
+            </button>
         </div>
     );
 };
@@ -121,12 +125,15 @@ export default function ChatBot() {
 
         const userMessage = { sender: 'user', text: input };
         setMessages((prevMessages) => [...prevMessages, userMessage]);
-        setInput(''); 
+        setInput('');
         setIsLoading(true);
 
         const normalizedInput = input.trim().toLowerCase();
-        const matchedResponse = casualKeywords.find(item => 
-            item.keywords.some(keyword => normalizedInput.includes(keyword.toLowerCase()))
+        const matchedResponse = casualKeywords.find(item =>
+            item.keywords.some(keyword => {
+                const regex = new RegExp(`\\b${keyword.toLowerCase()}\\b`, 'i');
+                return regex.test(normalizedInput);
+            })
         );
 
         if (matchedResponse) {
@@ -138,14 +145,14 @@ export default function ChatBot() {
                 const response = await fetch("http://localhost:8000/ask", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ 
+                    body: JSON.stringify({
                         query: input,
                         last_results: lastResults,
-                        last_referenced_product: lastReferencedProduct 
+                        last_referenced_product: lastReferencedProduct
                     }),
                 });
 
-                const data = await response.json(); 
+                const data = await response.json();
                 let botMessage;
 
                 if (data.intent === 'search') {
@@ -153,21 +160,21 @@ export default function ChatBot() {
                         botMessage = {
                             sender: 'bot',
                             text: `Here are some products that match your request:`,
-                            results: data.results, 
+                            results: data.results,
                         };
-                        setLastResults(data.results); 
+                        setLastResults(data.results);
                         if (data.results.length === 1) {
                             setLastReferencedProduct(data.results[0]);
                         } else {
-                            setLastReferencedProduct(null); 
+                            setLastReferencedProduct(null);
                         }
                     } else {
                         botMessage = {
                             sender: 'bot',
                             text: `Sorry, I couldn’t find any products for "${input}".`,
                         };
-                        setLastResults([]); 
-                        setLastReferencedProduct(null); 
+                        setLastResults([]);
+                        setLastReferencedProduct(null);
                     }
                 } else if (data.intent === 'detail') {
                     if (data.product_details) {
@@ -175,51 +182,52 @@ export default function ChatBot() {
                             sender: 'bot',
                             text: `Here are more details about ${data.product_details.name}:\n\n${data.product_details.description}`,
                         };
-                        setLastReferencedProduct(data.product_details); 
+                        setLastReferencedProduct(data.product_details);
                     } else {
                         botMessage = {
                             sender: 'bot',
                             text: `I couldn't find the details for that product.`,
                         };
-                        setLastReferencedProduct(null); 
+                        setLastReferencedProduct(null);
                     }
                 } else if (data.intent === 'compare') {
                     botMessage = {
                         sender: 'bot',
                         text: data.comparison_text,
                     };
-                    setLastReferencedProduct(null); 
+                    setLastReferencedProduct(null);
                 } else if (data.intent === 'add_to_cart') {
                     botMessage = {
                         sender: 'bot',
                         text: data.response_text,
                     };
-                    fetchCart(); 
-                    if (data.product_added) { 
+                    fetchCart();
+                    if (data.product_added) {
                         setLastReferencedProduct(data.product_added);
                     } else {
                         setLastReferencedProduct(null);
                     }
-                } else if (data.intent === 'remove_from_cart') { 
+                } else if (data.intent === 'remove_from_cart') {
                     botMessage = {
                         sender: 'bot',
                         text: data.response_text,
                     };
-                    fetchCart(); 
+                    fetchCart();
+                    setLastReferencedProduct(null);
                 } else if (data.intent === 'customer_service') {
                     botMessage = {
                         sender: 'bot',
                         text: data.response_text,
                     };
-                    setLastReferencedProduct(null); 
+                    setLastReferencedProduct(null);
                 } else {
                     botMessage = {
                         sender: 'bot',
-                        text: `Sorry, I couldn’t find an answer for "${input}".`,
+                        text: data.response_text || `Sorry, I couldn’t find an answer for "${input}".`,
                     };
-                    setLastReferencedProduct(null); 
+                    setLastReferencedProduct(null);
                 }
-                setMessages((prevMessages) => [...prevMessages, botMessage]); 
+                setMessages((prevMessages) => [...prevMessages, botMessage]);
             } catch (error) {
                 console.error('Error fetching response:', error);
                 setMessages((prevMessages) => [
@@ -230,7 +238,7 @@ export default function ChatBot() {
                     },
                 ]);
             } finally {
-                setIsLoading(false); 
+                setIsLoading(false);
             }
         }
     };
@@ -250,6 +258,49 @@ export default function ChatBot() {
     useEffect(() => {
         fetchCart();
     }, []);
+
+    const handleAddToCart = async (product) => {
+        const query = 'add one of the same product to my cart';
+        setMessages((prevMessages) => [...prevMessages, { sender: 'user', text: `Add ${product.name} to my cart.` }]);
+        setIsLoading(true);
+
+        try {
+            const response = await fetch("http://localhost:8000/ask", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    query: query,
+                    last_referenced_product: product,
+                    last_results: lastResults
+                }),
+            });
+
+            const data = await response.json();
+            let botMessage;
+
+            if (data.intent === 'add_to_cart' && data.response_text) {
+                botMessage = {
+                    sender: 'bot',
+                    text: data.response_text,
+                };
+                fetchCart();
+            } else {
+                botMessage = {
+                    sender: 'bot',
+                    text: `Failed to add ${product.name} to cart. Please try again.`,
+                };
+            }
+            setMessages((prevMessages) => [...prevMessages, botMessage]);
+        } catch (error) {
+            console.error('Error adding item:', error);
+            setMessages((prevMessages) => [
+                ...prevMessages,
+                { sender: 'bot', text: 'Oops! Something went wrong while adding the item.' },
+            ]);
+        } finally {
+            setIsLoading(false);
+        }
+    };
 
     return (
         <div className="chat-container">
@@ -311,7 +362,7 @@ export default function ChatBot() {
                                 <div>{msg.text}</div>
                                 <div className="product-grid">
                                     {msg.results.map((product, productIdx) => (
-                                        <ProductCard key={productIdx} product={product} />
+                                        <ProductCard key={productIdx} product={product} onAddToCart={handleAddToCart} />
                                     ))}
                                 </div>
                             </>
